@@ -66,6 +66,6 @@ describe("related artifacts context sharing", () => {
 
     const artifacts = tracker.listArtifactsByIssues([a.uuid, b.uuid]);
     expect(artifacts.length).toBe(2);
-    expect(artifacts.map((x) => x.label).sort()).toEqual(["example1", "b1"]);
+    expect(artifacts.map((x) => x.label).sort()).toEqual(["b1", "example1"]);
   });
 });

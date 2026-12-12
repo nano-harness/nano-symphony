@@ -4,6 +4,21 @@
 
 nano-symphony 是一个轻量级的编码 Agent 编排服务。它使用 SQLite 保存 Issue 状态，为每个任务创建独立工作区，启动配置好的 Agent 进程，并通过 MCP 服务接收 Agent 的进度回报。同时，项目还提供一个简单的 Web 控制台，用于查看任务、运行状态、事件日志和编辑工作流提示词。
 
+## 快速开始
+
+需要安装 [Bun](https://bun.sh/)，并准备 `nano` 或 `claude` 编码 Agent 可执行文件，然后运行：
+
+```bash
+git clone https://github.com/nano-harness/nano-symphony.git
+cd nano-symphony
+./scripts/init-project.sh
+SYMPHONY_SHARE_ROOT=$(pwd) bun run start
+```
+
+初始化脚本会在文件缺失时创建 `.env` 和 `WORKFLOW.md`，生成稳定的本地 API token，并安装后端与前端依赖。打开 `http://localhost:4123` 查看控制台；API 位于 `http://localhost:4123/api/v1`，MCP 位于 `http://localhost:4123/mcp`。
+
+详见[手动设置与配置](#手动设置)或[完整本地 loop 指南](skills/nano-symphony-local-loop/SKILL.zh-CN.md)。
+
 ## 定位：马具与循环工程
 
 nano 系列将 Agent 基础设施分为两层：
@@ -49,47 +64,36 @@ nano 系列将 Agent 基础设施分为两层：
 
 ## 源码设置
 
-本地完整演示请参阅 [skills/nano-symphony-local-loop/SKILL.md](skills/nano-symphony-local-loop/SKILL.md)。
+本地完整演示请参阅 [skills/nano-symphony-local-loop/SKILL.zh-CN.md](skills/nano-symphony-local-loop/SKILL.zh-CN.md)。
 
 ### 手动设置
 
-1. 安装依赖并创建本地 `.env` 文件：
+1. 初始化项目：
 
    ```bash
    ./scripts/init-project.sh
    ```
 
-   该脚本会在仓库根没有 `WORKFLOW.md` 时，从 `templates/WORKFLOW.example.md` 复制一份。
-   要自定义 prompt / sandbox / permission 等行为，直接编辑根目录的 `WORKFLOW.md`。
-   关于这些字段如何被解析与渲染，参见
-   [`docs/WORKFLOW-INTERNALS.md`](docs/WORKFLOW-INTERNALS.md)。
+   脚本仅在文件缺失时创建 `.env` 和 `WORKFLOW.md`，在 `.env` 中生成稳定的 `API_TOKEN`，并安装后端与前端依赖。要自定义 prompt、sandbox 或 permission 行为，请编辑 `WORKFLOW.md`；字段解析与渲染见 [`docs/WORKFLOW-INTERNALS.md`](docs/WORKFLOW-INTERNALS.md)。
 
-   也可以手动执行等价命令：
+   也可以手动创建文件并安装依赖：
 
    ```bash
    cp .env.example .env
-   bun install
-   ```
-
-2. 创建工作流文件：
-
-   ```bash
    cp templates/WORKFLOW.example.md WORKFLOW.md
+   bun install
+   (cd frontend && bun install)
    ```
 
-3. 启动后端服务：
+2. 将 share root 指向项目目录并启动后端：
 
    ```bash
-   bun run start
+   SYMPHONY_SHARE_ROOT=$(pwd) bun run start
    ```
 
-   开发时可使用监听模式：
+   开发时使用监听模式：`SYMPHONY_SHARE_ROOT=$(pwd) bun run dev`。
 
-   ```bash
-   bun run dev
-   ```
-
-4. HTTP API 默认地址为 `http://localhost:4123/api/v1`，MCP 端点为 `http://localhost:4123/mcp`。
+3. 打开 `http://localhost:4123` 查看控制台。HTTP API 默认地址为 `http://localhost:4123/api/v1`，MCP 端点为 `http://localhost:4123/mcp`。
 
 ## 前端控制台
 

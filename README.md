@@ -12,6 +12,21 @@
 
 nano-symphony is a lightweight orchestration service for running coding-agent work on tracked issues. It stores issue state in SQLite, dispatches agent sessions into isolated workspaces, exposes an MCP server for agent callbacks, and includes a small web dashboard for observing runs and editing the workflow prompt.
 
+## Quick Start
+
+You need [Bun](https://bun.sh/) and a coding-agent executable: `nano` or `claude`. Then run:
+
+```bash
+git clone https://github.com/nano-harness/nano-symphony.git
+cd nano-symphony
+./scripts/init-project.sh
+SYMPHONY_SHARE_ROOT=$(pwd) bun run start
+```
+
+The initializer creates `.env` and `WORKFLOW.md` when missing, generates a stable local API token, and installs backend and frontend dependencies. Open the dashboard at `http://localhost:4123`; the API is under `http://localhost:4123/api/v1` and MCP is at `http://localhost:4123/mcp`.
+
+See [manual setup and configuration](#manual-setup) or the [complete local loop guide](skills/nano-symphony-local-loop/SKILL.md).
+
 ## Positioning: harness vs. loop engineering
 
 The nano series separates two layers of agent infrastructure:
@@ -63,44 +78,32 @@ For a step-by-step local walkthrough, see [skills/nano-symphony-local-loop/SKILL
 
 ### Manual Setup
 
-1. Install dependencies and create a local `.env` file:
+1. Initialize the project:
 
    ```bash
    ./scripts/init-project.sh
    ```
 
-   Or run the equivalent commands manually:
+   The script creates `.env` and `WORKFLOW.md` only when they are missing, generates a stable `API_TOKEN` in `.env`, and installs backend and frontend dependencies. To customize prompt, sandbox, or permission behavior, edit `WORKFLOW.md`; see [`docs/WORKFLOW-INTERNALS.md`](docs/WORKFLOW-INTERNALS.md).
+
+   Or create the files and install dependencies manually:
 
    ```bash
    cp .env.example .env
+   cp templates/WORKFLOW.example.md WORKFLOW.md
    bun install
-   cd frontend && bun install
+   (cd frontend && bun install)
    ```
 
-2. Initialize the workflow file (idempotent — only writes if missing):
-
-   ```bash
-   ./scripts/init-project.sh
-   ```
-
-   This script copies `templates/WORKFLOW.example.md` to `WORKFLOW.md` in the repository root when none exists.
-   To customize prompt / sandbox / permission behavior, edit the root `WORKFLOW.md` directly.
-   For how these fields are parsed and rendered, see
-   [`docs/WORKFLOW-INTERNALS.md`](docs/WORKFLOW-INTERNALS.md).
-
-3. Start the backend service with the share root pointing to the project directory:
+2. Start the backend with the share root pointing to the project directory:
 
    ```bash
    SYMPHONY_SHARE_ROOT=$(pwd) bun run start
    ```
 
-   For development with file watching:
+   For development with file watching, use `SYMPHONY_SHARE_ROOT=$(pwd) bun run dev`.
 
-   ```bash
-   SYMPHONY_SHARE_ROOT=$(pwd) bun run dev
-   ```
-
-4. Open the HTTP API at `http://localhost:4123/api/v1`. The MCP endpoint is available at `http://localhost:4123/mcp`.
+3. Open the dashboard at `http://localhost:4123`. The HTTP API is at `http://localhost:4123/api/v1`, and the MCP endpoint is at `http://localhost:4123/mcp`.
 
 ## Frontend dashboard
 
