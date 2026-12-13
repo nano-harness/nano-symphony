@@ -5,6 +5,7 @@ import type { Workflow } from "../../workflow/types.ts";
 import type { RunPatch } from "../../db/event_bus.ts";
 import { bus } from "../../db/event_bus.ts";
 import { MAX_SSE_CONNECTIONS } from "./schemas.ts";
+import type { HttpVariables } from "../session.ts";
 
 let activeSSECount = 0;
 
@@ -12,9 +13,9 @@ export function createEventsRoutes(
   tracker: Tracker,
   _getWorkflow: () => { workflow: Workflow; template: string } | undefined,
   _triggerTick: () => void,
-  _options?: Record<string, unknown>,
-): Hono {
-  const app = new Hono();
+  options?: { isSessionActive?: (sessionToken: string) => boolean },
+): Hono<{ Variables: HttpVariables }> {
+  const app = new Hono<{ Variables: HttpVariables }>();
 
   app.get("/events", (c) => {
     const since = c.req.query("since");
@@ -43,6 +44,9 @@ export function createEventsRoutes(
 
       let lastWriteTs = Date.now();
       let cleanedUp = false;
+      const sessionToken: string | undefined = c.get("sessionToken");
+      let finish = () => {};
+      const done = new Promise<void>((resolve) => { finish = resolve; });
 
       // Listen to bus events
       const onEvent = async (event: SymphonyEvent) => {
@@ -66,7 +70,6 @@ export function createEventsRoutes(
       bus.on("event", onEvent);
       bus.on("run", onRun);
 
-      // Heartbeat interval
       const heartbeatInterval = setInterval(async () => {
         if (Date.now() - lastWriteTs > 10_000) {
           try {
@@ -77,6 +80,7 @@ export function createEventsRoutes(
           }
         }
       }, 10_000);
+      let authCheckInterval: ReturnType<typeof setInterval> | undefined;
 
       const cleanup = () => {
         if (cleanedUp) return;
@@ -85,14 +89,23 @@ export function createEventsRoutes(
         bus.off("event", onEvent);
         bus.off("run", onRun);
         clearInterval(heartbeatInterval);
+        if (authCheckInterval) clearInterval(authCheckInterval);
       };
 
-      // Cleanup on abort or when the stream callback exits (e.g. streamSSE error).
-      c.req.raw.signal.addEventListener("abort", cleanup);
+      c.req.raw.signal.addEventListener("abort", () => {
+        cleanup();
+        finish();
+      }, { once: true });
+
+      const isSessionActive = options?.isSessionActive;
+      if (sessionToken && isSessionActive) {
+        authCheckInterval = setInterval(() => {
+          if (!isSessionActive(sessionToken)) finish();
+        }, 1_000);
+      }
 
       try {
-        // Keep stream alive indefinitely
-        await new Promise(() => {});
+        await done;
       } finally {
         cleanup();
       }

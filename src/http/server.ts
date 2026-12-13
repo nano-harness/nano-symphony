@@ -1,22 +1,20 @@
 import { Hono } from "hono";
 import { serveStatic } from "hono/bun";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { existsSync, readFileSync } from "fs";
 import { resolve, join } from "path";
-import { timingSafeEqual } from "crypto";
 import { createRoutes } from "./routes/index.ts";
 import { createMcpRouter } from "../mcp/server.ts";
 import type { Tracker } from "../db/tracker.ts";
 import type { Workflow } from "../workflow/types.ts";
 import { FRONTEND_DIST } from "../paths.ts";
-
-/** Constant-time string comparison to prevent timing attacks. Rejects empty tokens. */
-function isTokenValid(provided: string, expected: string): boolean {
-  if (!provided || !expected) return false;
-  const a = Buffer.from(provided);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
-}
+import {
+  DEFAULT_SESSION_TTL_MS,
+  SESSION_COOKIE,
+  createSessionStore,
+  isTokenValid,
+  type HttpVariables,
+} from "./session.ts";
 
 export function createHttpServer(
   tracker: Tracker,
@@ -25,61 +23,99 @@ export function createHttpServer(
   options?: {
     reloadWorkflow?: () => { workflow: Workflow; template: string } | null;
     apiToken?: string;
+    sessionTtlMs?: number;
     getConcurrencyStatus?: () => { limit: number; available: number; active: number };
   },
-): Hono {
-  // S1: Always enforce control-plane auth. If no token is provided, auto-generate
-  // a random one so the control plane is never open by default.
+): Hono<{ Variables: HttpVariables }> {
   const apiToken = (options?.apiToken && options.apiToken.length > 0)
     ? options.apiToken
     : crypto.randomUUID();
-  const app = new Hono();
+  const sessions = createSessionStore(options?.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS);
+  const app = new Hono<{ Variables: HttpVariables }>();
   app.route("/mcp", createMcpRouter(tracker, getWorkflow));
 
-  // S1: Auth middleware for /api/v1/* — always enforced regardless of binding address.
-  // /api/v1/health is exempt (read-only, no sensitive data).
-  app.use("/api/v1/*", async (c, next) => {
-    if (c.req.path === "/api/v1/health") return next();
+  app.post("/api/v1/auth/login", async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "Invalid login request" }, 400);
+    }
+    const token = typeof body === "object" && body !== null && "token" in body
+      ? (body as { token?: unknown }).token
+      : undefined;
+    if (typeof token !== "string" || !isTokenValid(token, apiToken)) {
+      return c.json({ error: "Invalid API token" }, 401);
+    }
 
-    // Accept: Authorization: ****** or X-Symphony-Token: <token> header,
-    // or ?token= query param (needed for EventSource which cannot set headers).
+    const { token: sessionToken, session } = sessions.create();
+    setCookie(c, SESSION_COOKIE, sessionToken, {
+      httpOnly: true,
+      sameSite: "Strict",
+      secure: new URL(c.req.url).protocol === "https:",
+      path: "/",
+      maxAge: Math.max(1, Math.floor((session.expiresAt - Date.now()) / 1000)),
+      expires: new Date(session.expiresAt),
+    });
+    c.header("Cache-Control", "no-store");
+    return c.json({ ok: true, expiresAt: session.expiresAt });
+  });
+
+  app.post("/api/v1/auth/logout", (c) => {
+    sessions.revoke(getCookie(c, SESSION_COOKIE));
+    deleteCookie(c, SESSION_COOKIE, {
+      httpOnly: true,
+      sameSite: "Strict",
+      secure: new URL(c.req.url).protocol === "https:",
+      path: "/",
+    });
+    c.header("Cache-Control", "no-store");
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/v1/auth/session", (c) => {
+    const session = sessions.get(getCookie(c, SESSION_COOKIE));
+    c.header("Cache-Control", "no-store");
+    return c.json({ authenticated: session !== null, expiresAt: session?.expiresAt ?? null });
+  });
+
+  app.use("/api/v1/*", async (c, next) => {
+    if (c.req.path === "/api/v1/health" || c.req.path.startsWith("/api/v1/auth/")) return next();
+
     const authHeader = c.req.header("Authorization");
     const symphonyHeader = c.req.header("X-Symphony-Token");
-    const queryToken = c.req.query("token");
-    const provided =
-      authHeader?.startsWith("Bearer ") ? authHeader.slice(7)
-      : symphonyHeader ?? queryToken ?? "";
+    const provided = authHeader?.startsWith("Bearer ")
+      ? authHeader.slice(7)
+      : symphonyHeader ?? "";
+    const tokenAuthenticated = isTokenValid(provided, apiToken);
+    const sessionToken = getCookie(c, SESSION_COOKIE);
+    const sessionAuthenticated = sessions.get(sessionToken) !== null;
 
-    if (!isTokenValid(provided, apiToken)) {
+    if (!tokenAuthenticated && !sessionAuthenticated) {
       return c.json({ error: "Unauthorized" }, 401);
     }
+    if (!tokenAuthenticated && sessionToken) c.set("sessionToken", sessionToken);
     return next();
   });
 
-  app.route("/api/v1", createRoutes(tracker, getWorkflow, triggerTick, options));
+  app.route("/api/v1", createRoutes(tracker, getWorkflow, triggerTick, {
+    ...options,
+    isSessionActive: (sessionToken: string) => sessions.get(sessionToken) !== null,
+  }));
 
   const staticRoot = FRONTEND_DIST;
   const indexPath = resolve(join(staticRoot, "index.html"));
   const distExists = existsSync(indexPath);
 
   if (distExists) {
-    // Cache index.html in memory; only the API token injection varies per request.
     const indexHtml = readFileSync(indexPath, "utf-8");
 
-    // Serve hashed build assets and favicon directly (no token needed).
     app.use("/assets/*", serveStatic({ root: staticRoot }));
     app.use("/favicon.svg", serveStatic({ root: staticRoot }));
 
-    // All other paths (including /): serve index.html with injected API token.
     app.get("*", (c) => {
       if (c.req.path.includes("/.well-known/")) return c.notFound();
-      const injected = apiToken
-        ? indexHtml.replace(
-            "</head>",
-            `<script>window.__SYMPHONY_API_TOKEN__=${JSON.stringify(apiToken)}</script></head>`,
-          )
-        : indexHtml;
-      return c.html(injected);
+      return c.html(indexHtml);
     });
   } else {
     app.get("/", (c) =>

@@ -124,7 +124,7 @@ bun run dev
 | --- | --- | --- |
 | `PORT` | `4123` | HTTP 服务端口。 |
 | `HOST` | `127.0.0.1` | 绑定地址。默认仅监听本地回环地址以确保安全。设置为 `0.0.0.0` 可对外暴露，但**使用非回环地址时必须设置 `API_TOKEN`**（否则 symphony 将拒绝启动）。 |
-| `API_TOKEN` | *(自动生成)* | 保护 `/api/v1/*` 的共享密钥。**始终强制启用** — 若未设置则自动生成随机 UUID，API 默认不开放访问。设置固定值可在重启后保持 Token 不变。请通过 `Authorization: ******` 或 `X-Symphony-Token: <your-token>` 请求头传递（EventSource 也可使用 `?token=` 查询参数）。Token 会注入到控制台页面以实现自动认证。 |
+| `API_TOKEN` | *(自动生成)* | 保护 `/api/v1/*` 的共享密钥。**始终强制启用** — 若未设置则自动生成随机 UUID，API 默认不开放访问。设置固定值可在重启后保持 Token 不变。在控制台登录页输入该 Token；API 客户端可使用 `Authorization: Bearer <your-token>` 或 `X-Symphony-Token: <your-token>` 请求头。 |
 | `DB_PATH` | `./symphony.db` | SQLite 数据库路径。 |
 | `WORKFLOW_PATH` | `./WORKFLOW.md` | 工作流 Markdown 文件路径。 |
 | `WORKSPACE_ROOT` | `./workspaces` | 生成工作区的根目录。 |
@@ -136,9 +136,10 @@ bun run dev
 
 ### 安全模型
 
-- **控制面认证**（`API_TOKEN`）：始终强制启用 — 所有发往 `/api/v1/*` 的请求（`/api/v1/health` 除外）必须通过 `Authorization` 或 `X-Symphony-Token` 请求头携带 Token。若未设置 `API_TOKEN`，启动时自动生成随机 UUID；设置固定值可在重启后保持 Token 不变。Token 比较使用恒定时间算法以防止时序攻击。Token 会以 `window.__SYMPHONY_API_TOKEN__` 的形式注入到控制台页面，实现内置控制台的自动认证。
-- **绑定地址**（`HOST`）：默认为 `127.0.0.1`（仅本地回环）。若 `HOST` 为非回环地址且未设置 `API_TOKEN`，symphony 将拒绝启动。
-- **子进程隔离**：Agent 子进程仅接收最小化的环境变量（`PATH`、`HOME`、区域设置变量等）—— symphony 自身的凭证和密钥不会转发给子进程。
+- **控制面认证**（`API_TOKEN`）：无论绑定地址如何，匿名 API 请求都会被拒绝。若未设置 `API_TOKEN`，启动时自动生成随机 UUID；设置固定值可在重启后保持 Token 不变。API 客户端使用 `Authorization: Bearer <token>` 或 `X-Symphony-Token`。控制台则通过 `/api/v1/auth/login` 将 Token 换取为有效期八小时的 HttpOnly、SameSite=Strict 会话 Cookie，供 Fetch、SSE 和下载使用。会话保存在服务端内存中，支持过期和 logout 撤销，并在服务重启后失效。长期 Token 绝不嵌入 HTML 或附加到 SSE URL。
+- **绑定地址**（`HOST`）：默认为 `127.0.0.1`（仅本地回环）。若 `HOST` 为非回环地址且未设置 `API_TOKEN`，symphony 将拒绝启动。本机与远程请求走同一认证路径，绑定地址绝不会被当作请求身份。
+- **孤儿进程恢复**：Linux 启动清理会核对记录的 PID、`/proc` 启动时间和完整命令行，完全匹配后才清理孤儿 Agent。旧记录、不匹配或无法验证的记录不会被杀，并标记为 `recovery_required` 交运维检查。macOS 等其他平台目前一律采用此保守人工降级路径。
+- **子进程隔离**：Agent 子进程不会收到 symphony 自身凭证（`API_TOKEN`、`SYMPHONY_API_TOKEN`）或父 Claude Code 会话变量，即使工作流 `extra_env` 试图覆盖也一样。其他环境变量（如 `PATH`、`HOME`、运维设置的 Provider API Key）会保留，以便 Agent 使用所需工具。若需更严格隔离，请仅在 symphony 运行环境中提供允许 Agent 访问的变量。
 
 ## 沙箱
 

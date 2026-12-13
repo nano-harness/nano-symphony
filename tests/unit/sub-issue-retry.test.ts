@@ -8,6 +8,7 @@ import { Database } from "bun:sqlite";
 import { runMigrations } from "../../src/db/migrations.ts";
 import { createTracker } from "../../src/db/tracker.ts";
 import { runPlan } from "../../src/plan-runtime/runner.ts";
+import { appendJournalEntry, getCompletedIssueResults } from "../../src/plan-runtime/journal.ts";
 import { rmSync, existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 
@@ -208,4 +209,76 @@ describe("plan-run sub-issue retry (W1)", () => {
       stop();
     }
   });
+
+  test("journal recovery accepts only explicitly done issue results", () => {
+    const runId = makeRunId();
+    for (const state of ["cancelled", "failed", "done"]) {
+      appendJournalEntry(runId, {
+        type: "issue_done",
+        ts: Date.now(),
+        payload: { key: `${runId}::${state}`, state, result: state },
+      });
+    }
+    const completed = getCompletedIssueResults(runId);
+    expect([...completed.keys()]).toEqual([`${runId}::done`]);
+    expect(completed.get(`${runId}::done`)?.result).toBe("done");
+  });
+
+  test("same runID does not resume a cancelled issue as successful", async () => {
+    const tracker = makeTracker();
+    const runId = makeRunId();
+    tracker.insertPlanRun({ id: runId, script: "", meta: { max_issues: 5 } });
+    const input = {
+      runId,
+      script: `return await issue("work")`,
+      args: {},
+      maxIssues: 5,
+      wallTimeMs: 5_000,
+      tracker,
+      tokenSpent: () => 0,
+      tokenTotal: 0,
+      maxRetries: 0,
+    };
+
+    const stopFirst = autoResolveSubIssues(tracker, 999);
+    let first;
+    try { first = await runPlan(input); } finally { stopFirst(); }
+    expect(first.ok).toBe(false);
+
+    const stopSecond = autoResolveSubIssues(tracker, 0, { echo: "pong" });
+    let second;
+    try { second = await runPlan(input); } finally { stopSecond(); }
+    expect(second.ok).toBe(true);
+    expect(second.result).toBe(JSON.stringify({ echo: "pong" }));
+    expect(second.subIssuesStarted).toBe(1);
+    expect(tracker.listIssues()).toHaveLength(2);
+  }, 15_000);
+
+  test("same runID keeps idempotent skipping for a done issue", async () => {
+    const tracker = makeTracker();
+    const runId = makeRunId();
+    tracker.insertPlanRun({ id: runId, script: "", meta: { max_issues: 5 } });
+    const input = {
+      runId,
+      script: `return await issue("work")`,
+      args: {},
+      maxIssues: 5,
+      wallTimeMs: 5_000,
+      tracker,
+      tokenSpent: () => 0,
+      tokenTotal: 0,
+      maxRetries: 0,
+    };
+
+    const stopFirst = autoResolveSubIssues(tracker, 0, { echo: "pong" });
+    let first;
+    try { first = await runPlan(input); } finally { stopFirst(); }
+    expect(first.ok).toBe(true);
+
+    const second = await runPlan(input);
+    expect(second.ok).toBe(true);
+    expect(second.result).toBe(JSON.stringify({ echo: "pong" }));
+    expect(second.subIssuesStarted).toBe(0);
+    expect(tracker.listIssues()).toHaveLength(1);
+  }, 10_000);
 });

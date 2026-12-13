@@ -69,8 +69,8 @@ export interface SymphonyRun {
   token_input: number;
   token_output: number;
   token_total: number;
-  // S9: PID of the currently running agent subprocess (null when not running).
   agent_pid: number | null;
+  agent_process_identity: string | null;
   // Heartbeat fields: agent liveness tracking
   heartbeat_at: number | null;
   heartbeat_timeout_ms: number | null;

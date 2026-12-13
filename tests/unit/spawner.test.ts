@@ -326,9 +326,8 @@ describe("spawnAgent (claude-code adapter)", () => {
       binary,
       [
         "#!/bin/sh",
-        // Probe symphony's admin API token (must be blocked)
         "[ -n \"$API_TOKEN\" ] && printf '%s' \"$API_TOKEN\" > api-token-probe.txt || printf '%s' '<unset>' > api-token-probe.txt",
-        // Probe an arbitrary user env var (must be forwarded in local trust mode)
+        "[ -n \"$SYMPHONY_API_TOKEN\" ] && printf '%s' \"$SYMPHONY_API_TOKEN\" > prefixed-token-probe.txt || printf '%s' '<unset>' > prefixed-token-probe.txt",
         "[ -n \"$USER_CUSTOM_VAR\" ] && printf '%s' \"$USER_CUSTOM_VAR\" > user-var-probe.txt || printf '%s' '<unset>' > user-var-probe.txt",
         `printf '%s\n' '{"status":"success","reason":"done"}'`,
       ].join("\n"),
@@ -340,6 +339,7 @@ describe("spawnAgent (claude-code adapter)", () => {
     const origUserVar = process.env.USER_CUSTOM_VAR;
     process.env.API_TOKEN = "symphony-admin-secret";
     process.env.USER_CUSTOM_VAR = "user-value-1234";
+    let assignedIdentity: string | null | undefined;
 
     try {
       await spawnAgent({
@@ -352,19 +352,25 @@ describe("spawnAgent (claude-code adapter)", () => {
         binary,
         timeoutMs: 5_000,
         agentKind: "nano",
+        extraEnv: {
+          API_TOKEN: "override-admin-secret",
+          SYMPHONY_API_TOKEN: "override-prefixed-secret",
+        },
+        onPidAssigned: (_pid, identity) => { assignedIdentity = identity; },
       });
     } finally {
       if (origApiToken === undefined) delete process.env.API_TOKEN; else process.env.API_TOKEN = origApiToken;
       if (origUserVar === undefined) delete process.env.USER_CUSTOM_VAR; else process.env.USER_CUSTOM_VAR = origUserVar;
     }
 
-    // Symphony admin credentials must NOT reach the agent
-    const apiTokenProbe = await fs.readFile(path.join(workspace, "api-token-probe.txt"), "utf-8");
-    expect(apiTokenProbe).toBe("<unset>");
-
-    // Ordinary user env vars MUST reach the agent (local trust model)
-    const userVarProbe = await fs.readFile(path.join(workspace, "user-var-probe.txt"), "utf-8");
-    expect(userVarProbe).toBe("user-value-1234");
+    expect(await fs.readFile(path.join(workspace, "api-token-probe.txt"), "utf-8")).toBe("<unset>");
+    expect(await fs.readFile(path.join(workspace, "prefixed-token-probe.txt"), "utf-8")).toBe("<unset>");
+    expect(await fs.readFile(path.join(workspace, "user-var-probe.txt"), "utf-8")).toBe("user-value-1234");
+    if (process.platform === "linux") {
+      expect(assignedIdentity).toContain('"platform":"linux"');
+    } else {
+      expect(assignedIdentity).toBeNull();
+    }
   });
 
 });

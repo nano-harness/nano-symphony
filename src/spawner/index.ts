@@ -4,6 +4,7 @@ import type { SpawnContext, AgentAdapterConfig } from "./types.ts";
 import type { AgentResultSummary, AgentArtifacts } from "./agent-result-payload.ts";
 import { getAdapter, type AgentKind, isMcpTransport } from "./agent-adapter.ts";
 import { stripSymphonyInternals } from "./env.ts";
+import { captureAgentProcessIdentity } from "./process-identity.ts";
 
 // Eagerly import adapters so they self-register
 import "./adapters/nano.ts";
@@ -27,8 +28,7 @@ export interface SpawnOptions {
   agentKind: AgentKind;
   logger?: { warn: (obj: unknown, msg: string) => void };
   onStreamEvent?: (event: { kind: string; message: string; payload?: Record<string, unknown> }) => void;
-  // Called with the spawned process PID so the caller can persist it for crash-restart cleanup.
-  onPidAssigned?: (pid: number) => void;
+  onPidAssigned?: (pid: number, processIdentity: string | null) => void;
   // Heartbeat: track last heartbeat timestamp for liveness monitoring
   onHeartbeat?: (ts: number) => void;
   /** Extra env vars forwarded verbatim to the agent process (from workflow agent.extra_env). */
@@ -138,18 +138,16 @@ export async function spawnAgent(opts: SpawnOptions): Promise<SpawnResult> {
   // Spawner injects binary at argv[0] so all adapters are consistent
   const argv = [opts.binary, ...invocation.argv];
 
-  // Env: start from user's full environment minus symphony's own service credentials,
-  // then merge adapter-specific vars and workflow extra_env. In CLI-first mode we do
-  // NOT leak SYMPHONY_MCP_URL / SYMPHONY_TOKEN so the agent cannot auto-discover the
-  // MCP server; the adapter writes them to workspace-local files instead.
-  const env: Record<string, string> = {
-    ...stripSymphonyInternals(process.env),
+  // Strip control-plane credentials after all overrides so extra_env cannot reintroduce them.
+  // In CLI-first mode we do NOT leak SYMPHONY_MCP_URL / SYMPHONY_TOKEN so the agent cannot
+  // auto-discover the MCP server; the adapter writes them to workspace-local files instead.
+  const env = stripSymphonyInternals({
+    ...process.env,
     ...invocation.env,
-    // Stable identity for agent-side cache/resume correlation.
     SYMPHONY_RESUME_IDENTITY: `${opts.issueUuid}:${opts.attempt}`,
     NANO_CACHE_KEY: opts.issueUuid,
     ...(opts.extraEnv ?? {}),
-  };
+  });
   if (isMcpTransport(ctx.config)) {
     env.SYMPHONY_MCP_URL = opts.mcpUrl;
     env.SYMPHONY_TOKEN = opts.token;
@@ -200,8 +198,7 @@ export async function spawnAgent(opts: SpawnOptions): Promise<SpawnResult> {
     killTimer = setTimeout(() => killProcessTree(pid, "SIGKILL"), SIGKILL_ESCALATION_MS);
   };
   activeProcesses.set(issueUuid, { proc, kill: killFn });
-  // Notify caller of the PID so it can be persisted for crash-restart cleanup.
-  onPidAssigned?.(proc.pid);
+  onPidAssigned?.(proc.pid, captureAgentProcessIdentity(proc.pid));
 
   // Heartbeat: start a process-level heartbeat timer that updates heartbeat_at
   // while the agent process is alive. This catches process crashes (SIGKILL, OOM, etc.)

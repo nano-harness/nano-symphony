@@ -8,6 +8,7 @@ import { loadWorkflow, watchWorkflow } from "./workflow/loader.ts";
 import { createHttpServer } from "./http/server.ts";
 import { createOrchestrator } from "./orchestrator/index.ts";
 import { resumeRunningPlans } from "./orchestrator/plan-tick.ts";
+import { recoverOrphanedAgentProcesses } from "./orchestrator/process-recovery.ts";
 import { bus } from "./db/event_bus.ts";
 import { getActiveProcessCount, killAllAgents } from "./spawner/index.ts";
 import { setTokenTtl } from "./mcp/auth.ts";
@@ -42,22 +43,7 @@ async function main() {
     logger.warn({ count: staleRecovery.changes }, "Recovered stale claimed runs from unclean shutdown");
   }
 
-  // S9: Kill any agent processes that were live before an unclean shutdown.
-  // We stored PIDs in symphony_runs.agent_pid; verify each is still running and looks
-  // like a child process before sending SIGKILL, then clear the stored PIDs.
-  const stalePidRows = db.prepare(
-    `SELECT issue_uuid, agent_pid FROM symphony_runs WHERE agent_pid IS NOT NULL`
-  ).all() as Array<{ issue_uuid: string; agent_pid: number }>;
-  for (const { issue_uuid: issueUuid, agent_pid: pid } of stalePidRows) {
-    try {
-      // SIGKILL best-effort; if already dead the error is swallowed.
-      process.kill(pid, "SIGKILL");
-      logger.warn({ issueUuid, pid }, "Killed orphaned agent process from previous run");
-    } catch { /* already dead */ }
-  }
-  if (stalePidRows.length > 0) {
-    db.prepare(`UPDATE symphony_runs SET agent_pid = NULL WHERE agent_pid IS NOT NULL`).run();
-  }
+  recoverOrphanedAgentProcesses(db, logger);
 
   const tracker = createTracker(db);
   let currentWorkflow: { workflow: Workflow; template: string } | undefined;

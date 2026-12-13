@@ -31,7 +31,7 @@ cd frontend && bun install
 bun run lint
 
 # Run backend tests
-bun test tests/unit tests/*.test.ts
+bun test tests/unit tests/*.test.ts --concurrency 1
 bun test tests/integration --concurrency 1
 bun test tests/e2e --concurrency 1
 

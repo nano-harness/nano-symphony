@@ -134,7 +134,7 @@ Runtime configuration is read from environment variables and validated at startu
 | --- | --- | --- |
 | `PORT` | `4123` | HTTP server port. |
 | `HOST` | `127.0.0.1` | Bind address. Defaults to loopback-only for security. Set to `0.0.0.0` to expose externally, but **`API_TOKEN` must be set** when using a non-loopback address (symphony refuses to start without it). |
-| `API_TOKEN` | *(auto-generated)* | Shared secret protecting `/api/v1/*`. **Always enforced** — a random UUID is auto-generated if unset, so the API is never open by default. Set an explicit value to keep the token stable across restarts. Provide as `Authorization: ******` or `X-Symphony-Token: <your-token>` header (or `?token=` query param for EventSource). The token is injected into the served dashboard for automatic auth. |
+| `API_TOKEN` | *(auto-generated)* | Shared secret protecting `/api/v1/*`. **Always enforced** — a random UUID is auto-generated if unset, so the API is never open by default. Set an explicit value to keep it stable across restarts. Enter it in the dashboard login form, or use `Authorization: Bearer <your-token>` / `X-Symphony-Token: <your-token>` for API clients. |
 | `DB_PATH` | `./symphony.db` | SQLite database path. |
 | `WORKFLOW_PATH` | `./WORKFLOW.md` | Workflow Markdown file path. |
 | `WORKSPACE_ROOT` | `./workspaces` | Root directory for generated workspaces. |
@@ -146,9 +146,10 @@ Runtime configuration is read from environment variables and validated at startu
 
 ### Security model
 
-- **Control plane auth** (`API_TOKEN`): Always enforced — every request to `/api/v1/*` (except `/api/v1/health`) must include the token via `Authorization` or `X-Symphony-Token` header. A random UUID is auto-generated at startup if `API_TOKEN` is unset; set it explicitly to keep the same token across restarts. Comparison is constant-time to prevent timing attacks. The token is injected as `window.__SYMPHONY_API_TOKEN__` into the served HTML so that the built-in dashboard authenticates automatically.
-- **Bind address** (`HOST`): Defaults to `127.0.0.1` (loopback only). Symphony refuses to start if `HOST` is a non-loopback address and `API_TOKEN` is unset.
-- **Control-plane secrets**: Agent subprocesses do not receive symphony's own service credentials (`API_TOKEN`, `SYMPHONY_API_TOKEN`) or the parent Claude Code session variables. Other environment variables (e.g. `PATH`, `HOME`, provider API keys set by the operator) are preserved so the agent can access required tools. If you need stricter isolation, run symphony in an environment that only contains the variables the agent should see.
+- **Control plane auth** (`API_TOKEN`): Anonymous API requests are rejected, regardless of bind address. A random UUID is auto-generated at startup if `API_TOKEN` is unset; set it explicitly to keep the same token across restarts. API clients use `Authorization: Bearer <token>` or `X-Symphony-Token`. The dashboard instead exchanges the token at `/api/v1/auth/login` for an eight-hour HttpOnly, SameSite=Strict session cookie used by fetch, SSE, and downloads. Sessions are in memory, expire or can be revoked by logout, and are invalidated by a server restart. The long-lived token is never embedded in HTML or appended to SSE URLs.
+- **Bind address** (`HOST`): Defaults to `127.0.0.1` (loopback only). Symphony refuses to start if `HOST` is a non-loopback address and `API_TOKEN` is unset. Loopback and remote requests follow the same authentication path; a bind address is never treated as request identity.
+- **Orphan process recovery**: Linux startup cleanup compares the recorded PID, `/proc` start time, and full command line before killing an orphaned agent. Legacy, mismatched, and unverifiable records are not killed and are marked `recovery_required` for operator review. macOS and other platforms currently always use this conservative manual fallback.
+- **Control-plane secrets**: Agent subprocesses do not receive symphony's own service credentials (`API_TOKEN`, `SYMPHONY_API_TOKEN`) or the parent Claude Code session variables, including when workflow `extra_env` attempts to override them. Other environment variables (e.g. `PATH`, `HOME`, provider API keys set by the operator) are preserved so the agent can access required tools. If you need stricter isolation, run symphony in an environment that only contains the variables the agent should see.
 
 ## Sandbox
 

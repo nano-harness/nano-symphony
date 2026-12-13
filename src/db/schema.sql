@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS symphony_runs (
   last_error TEXT,
   last_patch TEXT DEFAULT NULL,
   agent_pid INTEGER DEFAULT NULL,
+  agent_process_identity TEXT DEFAULT NULL,
   token_input INTEGER DEFAULT 0,
   token_output INTEGER DEFAULT 0,
   token_total INTEGER DEFAULT 0,

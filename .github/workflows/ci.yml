@@ -32,7 +32,13 @@ jobs:
         run: |
           bun install --frozen-lockfile
           cd frontend && bun install --frozen-lockfile
-      - name: Run backend tests
-        run: bun test tests/
+      - name: Run backend unit tests
+        run: bun test tests/unit tests/*.test.ts --concurrency 1
+      - name: Run backend integration tests
+        run: bun test tests/integration --concurrency 1
+      - name: Run backend E2E tests
+        run: bun test tests/e2e --concurrency 1
       - name: Run frontend tests
         run: cd frontend && bun run test
+      - name: Build frontend
+        run: cd frontend && bun run build

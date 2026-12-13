@@ -376,9 +376,8 @@ export async function runWorker(issueUuid: string, attempt: number, ctx: WorkerC
         if (ev.kind === "assistant_chunk") return; // 不写入 DB
         tracker.recordEvent(issueUuid, ev.kind, ev.message, ev.payload);
       },
-      // Persist the agent PID so crash-restart can kill orphaned processes.
-      onPidAssigned: (pid) => {
-        tracker.updateAgentPid(issueUuid, pid);
+      onPidAssigned: (pid, processIdentity) => {
+        tracker.updateAgentPid(issueUuid, pid, processIdentity);
       },
       // Heartbeat: process-level liveness updates so the orchestrator can detect
       // dead agents without waiting for the full agent timeout.

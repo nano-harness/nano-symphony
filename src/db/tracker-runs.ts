@@ -70,9 +70,8 @@ export function createRunOps(db: Database) {
     UPDATE symphony_runs SET current_attempt = ? WHERE issue_uuid = ?
   `);
 
-  // S9: Track the agent PID in the DB so crash-restart can kill orphaned processes.
   const updateAgentPidStmt = db.prepare(`
-    UPDATE symphony_runs SET agent_pid = ? WHERE issue_uuid = ?
+    UPDATE symphony_runs SET agent_pid = ?, agent_process_identity = ? WHERE issue_uuid = ?
   `);
 
   const updateHeartbeatStmt = db.prepare(`
@@ -151,9 +150,8 @@ export function createRunOps(db: Database) {
     bus.emit("run", { issue_uuid: issueUuid, current_attempt: attempt });
   }
 
-  // S9: Persist the live agent PID so crash-restart can identify and kill orphaned agents.
-  function updateAgentPid(issueUuid: string, pid: number | null): void {
-    updateAgentPidStmt.run(pid, issueUuid);
+  function updateAgentPid(issueUuid: string, pid: number | null, processIdentity: string | null = null): void {
+    updateAgentPidStmt.run(pid, processIdentity, issueUuid);
   }
 
   // Heartbeat: update timestamp when agent reports liveness (process-level or MCP tool)

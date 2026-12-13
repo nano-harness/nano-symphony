@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+jobs:
+  release:
+    name: Verify, build, and release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Install dependencies
+        run: |
+          bun install --frozen-lockfile
+          cd frontend && bun install --frozen-lockfile
+      - name: Type check
+        run: bun run lint
+      - name: Run backend unit tests
+        run: bun test tests/unit tests/*.test.ts --concurrency 1
+      - name: Run backend integration tests
+        run: bun test tests/integration --concurrency 1
+      - name: Run backend E2E tests
+        run: bun test tests/e2e --concurrency 1
+      - name: Run frontend tests
+        run: cd frontend && bun run test
+      - name: Build frontend
+        run: cd frontend && bun run build
+      - name: Verify tag matches package version
+        id: version
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          package_version="$(bun -e 'const pkg = await Bun.file("package.json").json(); console.log(pkg.version)')"
+          tag_version="${TAG_NAME#v}"
+          if [ -z "${tag_version}" ] || [ "${tag_version}" != "${package_version}" ]; then
+            echo "Tag ${TAG_NAME} does not match package.json version ${package_version}" >&2
+            exit 1
+          fi
+          echo "version=${package_version}" >> "${GITHUB_OUTPUT}"
+      - name: Build release bundle
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash scripts/build-bundle.sh
+      - name: Verify archive and checksum
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          archive="dist/nano-symphony-${VERSION}.tar.gz"
+          test -s "${archive}"
+          test -s "${archive}.sha256"
+          tar -tzf "${archive}" > /dev/null
+          (cd dist && sha256sum -c "nano-symphony-${VERSION}.tar.gz.sha256")
+      - name: Smoke test extracted bundle outside the repository
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash scripts/smoke-bundle.sh "dist/nano-symphony-${VERSION}.tar.gz"
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            "dist/nano-symphony-${VERSION}.tar.gz" \
+            "dist/nano-symphony-${VERSION}.tar.gz.sha256" \
+            --verify-tag \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes

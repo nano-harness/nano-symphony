@@ -1,15 +1,15 @@
 {
   "name": "nano-symphony",
-  "version": "0.9.6",
+  "version": "0.9.7",
   "type": "module",
   "scripts": {
     "start": "bun src/index.ts",
     "dev": "bun --watch src/index.ts",
     "build": "cd frontend && bun run build",
     "lint": "tsc --noEmit",
-    "test:unit": "bun test tests/unit tests/*.test.ts",
+    "test:unit": "bun test tests/unit tests/*.test.ts --concurrency 1",
     "test:e2e": "bun test tests/e2e --concurrency 1",
-    "test": "bun test tests/unit tests/*.test.ts && bun test tests/e2e --concurrency 1 && cd frontend && bun run test",
+    "test": "bun test tests/unit tests/*.test.ts --concurrency 1 && bun test tests/integration --concurrency 1 && bun test tests/e2e --concurrency 1 && cd frontend && bun run test",
     "generate-contract": "bun scripts/generate-contract.ts",
     "workflow:validate": "bun scripts/validate-workflow.ts"
   },

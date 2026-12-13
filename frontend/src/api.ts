@@ -18,36 +18,21 @@ export interface PlanGraphNode { id: string; title: string; description?: string
 export interface PlanGraphEdge { from: string; to: string; }
 export interface PlanGraph { nodes: PlanGraphNode[]; edges: PlanGraphEdge[]; layers: string[][]; ok: boolean; error?: string; }
 
-/** S1: Read the token injected by the server into index.html at serve time. */
-function getApiToken(): string | undefined {
-  return (typeof window !== "undefined" ? (window as Record<string, unknown>).__SYMPHONY_API_TOKEN__ : undefined) as string | undefined;
+export const UNAUTHORIZED_EVENT = "symphony:unauthorized";
+
+export interface SessionStatus {
+  authenticated: boolean;
+  expiresAt: number | null;
 }
 
-/** Build auth headers for regular fetch requests. */
-function authHeaders(): Record<string, string> {
-  const token = getApiToken();
-  return token ? { "Authorization": "Bearer " + token } : {};
+function notifyUnauthorized(): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
 }
 
-/** Append ?token=<tok> to a URL for use with EventSource (which cannot set headers). */
-function withTokenParam(url: string): string {
-  const token = getApiToken();
-  if (!token) return url;
-  const sep = url.includes("?") ? "&" : "?";
-  return `${url}${sep}token=${encodeURIComponent(token)}`;
-}
-
-// Unified request helper with proper error handling
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const merged: RequestInit = {
-    ...init,
-    headers: {
-      ...authHeaders(),
-      ...(init?.headers as Record<string, string> | undefined),
-    },
-  };
-  const r = await fetch(url, merged);
+  const r = await fetch(url, { ...init, credentials: "same-origin" });
   if (!r.ok) {
+    if (r.status === 401 && url !== `${BASE}/auth/login`) notifyUnauthorized();
     let msg = `${r.status} ${r.statusText}`;
     try {
       const body = await r.json();
@@ -63,7 +48,6 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return r.json();
 }
 
-// Helper to create JSON request init
 function jsonInit(method: string, body?: unknown): RequestInit {
   const init: RequestInit = { method, headers: { "Content-Type": "application/json" } };
   if (body !== undefined) {
@@ -72,7 +56,22 @@ function jsonInit(method: string, body?: unknown): RequestInit {
   return init;
 }
 
+function openEventSource(url: string): EventSource {
+  const source = new EventSource(url, { withCredentials: true });
+  source.addEventListener("error", () => {
+    void request<SessionStatus>(`${BASE}/auth/session`).then((session) => {
+      if (!session.authenticated) notifyUnauthorized();
+    }).catch(() => {});
+  });
+  return source;
+}
+
 export const api = {
+  async getSession(): Promise<SessionStatus> { return request<SessionStatus>(`${BASE}/auth/session`); },
+  async login(token: string): Promise<{ ok: boolean; expiresAt: number }> {
+    return request<{ ok: boolean; expiresAt: number }>(`${BASE}/auth/login`, jsonInit("POST", { token }));
+  },
+  async logout(): Promise<void> { await request<void>(`${BASE}/auth/logout`, jsonInit("POST")); },
   async getHealth(): Promise<{ available_agents: string[]; [key: string]: unknown }> {
     return request(`${BASE}/health`);
   },
@@ -89,8 +88,8 @@ export const api = {
   async resumeRun(issueUuid: string): Promise<void> { await request<void>(`${BASE}/runs/${issueUuid}/resume`, jsonInit("POST")); },
   async getWorkflow(): Promise<{ content: string }> { return request<{ content: string }>(`${BASE}/workflow`); },
   async saveWorkflow(content: string): Promise<void> { await request<void>(`${BASE}/workflow`, jsonInit("PUT", { content })); },
-  streamEvents(): EventSource { return new EventSource(withTokenParam(`${BASE}/events/stream`)); },
-  streamLogs(issueUuid: string, attempt: number): EventSource { return new EventSource(withTokenParam(`${BASE}/logs/${issueUuid}/${attempt}`)); },
+  streamEvents(): EventSource { return openEventSource(`${BASE}/events/stream`); },
+  streamLogs(issueUuid: string, attempt: number): EventSource { return openEventSource(`${BASE}/logs/${issueUuid}/${attempt}`); },
   async getHandoff(issueUuid: string): Promise<unknown> { return request<unknown>(`${BASE}/issues/${issueUuid}/handoff`); },
   async approveHandoff(issueUuid: string, note?: string): Promise<void> { await request<void>(`${BASE}/issues/${issueUuid}/approve`, jsonInit("POST", { note })); },
   async requestChanges(issueUuid: string, note: string): Promise<void> { await request<void>(`${BASE}/issues/${issueUuid}/request-changes`, jsonInit("POST", { note })); },
@@ -105,7 +104,7 @@ export const api = {
   async getPlanDiff(issueUuid: string, fromRevision: number, toRevision: number): Promise<PlanDiff> { return request<PlanDiff>(`${BASE}/issues/${issueUuid}/plan-diff?from=${fromRevision}&to=${toRevision}`); },
   async getPlanGraph(issueUuid: string): Promise<PlanGraph> { return request<PlanGraph>(`${BASE}/issues/${issueUuid}/plan-graph`); },
   async revealWorkspace(issueUuid: string): Promise<{ ok: boolean; path: string }> { return request<{ ok: boolean; path: string }>(`${BASE}/issues/${issueUuid}/reveal-workspace`, jsonInit("POST")); },
-  fileURL(issueUuid: string, relativePath: string): string { return withTokenParam(`${BASE}/workspaces/${issueUuid}/file?path=${encodeURIComponent(relativePath)}`); },
+  fileURL(issueUuid: string, relativePath: string): string { return `${BASE}/workspaces/${issueUuid}/file?path=${encodeURIComponent(relativePath)}`; },
   async listComments(issueUuid: string): Promise<Comment[]> { return request<Comment[]>(`${BASE}/issues/${issueUuid}/comments`); },
   async addComment(issueUuid: string, body: string, author?: string): Promise<Comment> { return request<Comment>(`${BASE}/issues/${issueUuid}/comments`, jsonInit("POST", { body, author })); },
   async deleteComment(issueUuid: string, commentId: string): Promise<void> { await request<{ ok: boolean }>(`${BASE}/issues/${issueUuid}/comments/${commentId}`, { method: "DELETE" }); },
@@ -157,7 +156,8 @@ export const api = {
     return request<{ total_issues: number; total_cost_usd: number; total_input_tokens: number; total_output_tokens: number; total_tokens: number; total_llm_calls: number; state_counts: Record<string, number> }>(`${BASE}/issues/summary`);
   },
   async exportMetrics(format: "json" | "csv"): Promise<Blob> {
-    const r = await fetch(`${BASE}/metrics/export?format=${format}`, { headers: authHeaders() });
+    const r = await fetch(`${BASE}/metrics/export?format=${format}`, { credentials: "same-origin" });
+    if (r.status === 401) notifyUnauthorized();
     if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
     return r.blob();
   },

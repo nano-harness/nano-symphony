@@ -14,6 +14,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MCP notification tolerance**: `notifications/*` requests (e.g. `notifications/initialized`) are now acknowledged with HTTP 202 and no JSON-RPC error.
 - **Regression tests**: `tests/unit/mcp-protocol.test.ts` covers version negotiation (echo / fallback) and notification tolerance.
 
+## [0.9.7] - 2026-12-13
+
+### Added
+- **Unified dashboard login**: The existing API token can be exchanged for an eight-hour HttpOnly, SameSite=Strict session cookie. Fetch, SSE, downloads, session expiry, and logout use the same cookie path on loopback and remote deployments; Bearer authentication remains available for API clients.
+- **Recovery and authentication regression tests**: Covers anonymous HTML/API access, failed and successful login, SSE, cookie expiry/logout, consecutive runs with the same run ID, and protection of an unrelated live process.
+- **Tag release workflow**: Version tags run all CI gates, verify tag/package version equality, and build a tar.gz bundle with its SHA256 checksum before creating a GitHub Release.
+
+### Fixed
+- **Anonymous token disclosure**: The served HTML no longer embeds the control-plane API token, and token query parameters are no longer accepted. Dashboard sessions are held in memory and expire automatically.
+- **Cancelled plan resume**: Journal recovery accepts only `issue_done` entries whose payload state is exactly `done`; cancelled/failed entries are re-executed while successful entries remain idempotently skipped.
+- **Blind PID cleanup**: Startup no longer kills a PID solely because it is stored in SQLite. Linux records include the `/proc` start time and full command line and are killed only on an exact match. Legacy, mismatched, or unverifiable records are marked `recovery_required` for operators; non-Linux platforms use this safe manual fallback.
+- **Control-plane environment stripping**: `API_TOKEN` and `SYMPHONY_API_TOKEN` are stripped after environment overrides are merged, so workflow `extra_env` cannot forward them to agent subprocesses.
+- **Standalone bundle startup**: Ship js-yaml's lazily required `esprima` runtime so an extracted bundle no longer depends on a parent repository's `node_modules` or spins at high CPU before listening. Releases now smoke-test the real archive extracted outside the repository, including anonymous access, login, session API, SSE, and logout.
+
+### Changed
+- **CI gates**: Backend unit, integration, and E2E suites run serially with `--concurrency 1`; frontend tests and the production build are mandatory in both CI and tag releases.
+
 ## [0.9.6] - 2026-06-23
 
 ### Added

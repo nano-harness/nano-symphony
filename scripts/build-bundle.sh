@@ -3,6 +3,7 @@
 # Produces dist/nano-symphony-<VERSION>.tar.gz containing:
 #   index.js           – minified Bun bundle (~484 KB)
 #   fsevents*.node     – chokidar native binding (macOS only, emitted automatically)
+#   node_modules/esprima/ – js-yaml's lazily-required standalone parser
 #   share/
 #     frontend/dist/   – compiled Vite frontend
 #     skills/          – agent skill markdown files
@@ -39,6 +40,12 @@ bun build src/index.ts \
   --outdir=dist/staging \
   --minify \
   --target=bun
+
+# js-yaml loads esprima through an aliased require that Bun's bundler cannot see.
+# Ship its standalone runtime so the extracted archive never needs another node_modules tree.
+mkdir -p dist/staging/node_modules/esprima/dist
+cp node_modules/esprima/package.json dist/staging/node_modules/esprima/package.json
+cp node_modules/esprima/dist/esprima.js dist/staging/node_modules/esprima/dist/esprima.js
 
 # ── 4. Copy share assets ─────────────────────────────────────────────────────
 cp -r skills    dist/staging/share/skills

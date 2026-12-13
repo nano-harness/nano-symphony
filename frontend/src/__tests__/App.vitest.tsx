@@ -1,12 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, cleanup, screen } from "@solidjs/testing-library";
+import { render, cleanup, screen, fireEvent } from "@solidjs/testing-library";
 import { Router, Route } from "@solidjs/router";
 import { App, StatusBar } from "../App";
-import type { Issue } from "../api";
+import { api, UNAUTHORIZED_EVENT, type Issue } from "../api";
 
-// Mock the API module
 vi.mock("../api", () => ({
+  UNAUTHORIZED_EVENT: "symphony:unauthorized",
   api: {
+    getSession: vi.fn(async () => ({ authenticated: true, expiresAt: Date.now() + 60_000 })),
+    login: vi.fn(async () => ({ ok: true, expiresAt: Date.now() + 60_000 })),
+    logout: vi.fn(async () => {}),
     getRuns: vi.fn(async () => []),
     listIssues: vi.fn(async () => []),
     createIssue: vi.fn(async (data: Partial<Issue>) => ({ id: "x", ...data })),
@@ -41,6 +44,13 @@ vi.stubGlobal("EventSource", MockEventSource);
 // The components fire async requests on mount; a global fetch stub prevents unhandled
 // rejections when jsdom has no valid backend URL.
 vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify([]), { status: 200 })));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(api.getSession).mockResolvedValue({ authenticated: true, expiresAt: Date.now() + 60_000 });
+  vi.mocked(api.login).mockResolvedValue({ ok: true, expiresAt: Date.now() + 60_000 });
+  vi.mocked(api.logout).mockResolvedValue(undefined);
+});
 
 describe("App entry", () => {
   beforeEach(() => {
@@ -167,5 +177,51 @@ describe("Dashboard view toggle", () => {
     boardBtn.click();
     // The state-chip "ACTIVE" should no longer be visible (board doesn't have ACTIVE column)
     expect(screen.queryByText("ACTIVE")).not.toBeInTheDocument();
+  });
+});
+
+describe("Dashboard authentication", () => {
+  beforeEach(() => {
+    cleanup();
+    window.history.pushState({}, "", "/");
+  });
+
+  it("shows an error for a rejected login", async () => {
+    vi.mocked(api.getSession).mockResolvedValue({ authenticated: false, expiresAt: null });
+    vi.mocked(api.login).mockRejectedValueOnce(new Error("Invalid API token"));
+    render(() => <App />);
+    const input = await screen.findByLabelText(/api token/i);
+    fireEvent.input(input, { target: { value: "wrong-fake-token" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid API token");
+    expect(input).toHaveValue("");
+  });
+
+  it("logs in with the existing token without storing it in the DOM", async () => {
+    vi.mocked(api.getSession).mockResolvedValue({ authenticated: false, expiresAt: null });
+    render(() => <App />);
+    const input = await screen.findByLabelText(/api token/i);
+    fireEvent.input(input, { target: { value: "correct-fake-token" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByText(/the score/i)).toBeInTheDocument();
+    expect(api.login).toHaveBeenCalledWith("correct-fake-token");
+    expect(screen.queryByDisplayValue("correct-fake-token")).not.toBeInTheDocument();
+    expect(localStorage.getItem("API_TOKEN")).toBeNull();
+  });
+
+  it("logout revokes the session and returns to the login form", async () => {
+    render(() => <App />);
+    const button = await screen.findByRole("button", { name: "Log out" });
+    fireEvent.click(button);
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(api.logout).toHaveBeenCalledOnce();
+  });
+
+  it("an unauthorized response returns to login with an expiry notice", async () => {
+    render(() => <App />);
+    expect(await screen.findByText(/the score/i)).toBeInTheDocument();
+    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+    expect(await screen.findByText(/session expired/i)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
   });
 });

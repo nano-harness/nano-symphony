@@ -45,7 +45,7 @@ export function getCompletedIssueResults(runId: string): Map<string, Record<stri
   const entries = readJournal(runId);
   const results = new Map<string, Record<string, unknown>>();
   for (const e of entries) {
-    if (e.type === "issue_done" && typeof e.payload.key === "string") {
+    if (e.type === "issue_done" && e.payload.state === "done" && typeof e.payload.key === "string") {
       results.set(e.payload.key, e.payload);
     }
   }

@@ -14,6 +14,23 @@ nano-symphony 的所有重要变更都会记录在本文件中。
 - **MCP 通知容忍**：`notifications/*` 请求（如 `notifications/initialized`）现在以 HTTP 202 确认，不再返回 JSON-RPC 错误。
 - **回归测试**：`tests/unit/mcp-protocol.test.ts` 覆盖版本协商（回显 / 回落）与通知容忍。
 
+## [0.9.7] - 2026-12-13
+
+### Added
+- **统一控制台登录**：现有 API Token 可换取有效期八小时的 HttpOnly、SameSite=Strict 会话 Cookie。无论本机还是远程部署，Fetch、SSE、下载、会话过期和退出均使用同一 Cookie 路径；API 客户端仍可使用 Bearer 认证。
+- **恢复与认证回归测试**：覆盖匿名 HTML/API、错误与正确登录、SSE、Cookie 过期/退出、同一 run ID 连续运行，以及无关存活进程保护。
+- **Tag 发布工作流**：版本 Tag 先运行全部 CI 门禁，校验 Tag 与 package 版本一致，再生成 tar.gz 和 SHA256 校验文件，最后创建 GitHub Release。
+
+### Fixed
+- **匿名 Token 泄露**：HTML 不再嵌入控制面 API Token，也不再接受 URL 查询参数 Token。控制台会话仅保存在服务端内存中并自动过期。
+- **Cancelled 计划恢复**：Journal 恢复仅接纳 payload 状态严格为 `done` 的 `issue_done` 记录；cancelled/failed 记录会重新执行，成功记录仍幂等跳过。
+- **PID 盲杀**：启动时不再仅凭 SQLite 中的 PID 杀进程。Linux 新记录包含 `/proc` 启动时间和完整命令行，只有完全匹配才清理。旧记录、不匹配或无法验证的记录标记为 `recovery_required` 并交运维处理；非 Linux 平台采用此安全人工降级路径。
+- **控制面环境变量清洗**：在所有环境覆盖项合并后移除 `API_TOKEN` 与 `SYMPHONY_API_TOKEN`，防止工作流 `extra_env` 将其转发给 Agent 子进程。
+- **独立 bundle 启动**：随包提供 js-yaml 延迟加载的 `esprima` 运行时，解压 bundle 不再依赖父仓库的 `node_modules`，也不会在监听前高 CPU 空转。Release 新增在仓库外解压真实归档的 smoke，覆盖匿名访问、登录、会话 API、SSE 和 logout。
+
+### Changed
+- **CI 门禁**：后端 unit、integration、E2E 均使用 `--concurrency 1` 串行运行；CI 和 Tag 发布均强制执行前端测试及生产构建。
+
 ## [0.9.6] - 2026-06-23
 
 ### Added
